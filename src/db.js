@@ -50,11 +50,24 @@ CREATE TABLE IF NOT EXISTS frete_eventos (
 );
 CREATE TABLE IF NOT EXISTS cotacoes (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL, empresa TEXT, email TEXT, telefone TEXT,
-  tipo TEXT NOT NULL DEFAULT 'transporte' CHECK (tipo IN ('transporte','locacao','outro')),
+  tipo TEXT NOT NULL DEFAULT 'frete' CHECK (tipo IN ('frete','mudanca','empresa','outro')),
   origem TEXT NOT NULL, destino TEXT, carga TEXT NOT NULL, peso_kg INTEGER,
-  data_coleta TEXT, mensagem TEXT,
+  data_coleta TEXT, periodo TEXT, acesso TEXT, ajudantes TEXT, mensagem TEXT,
   status TEXT NOT NULL DEFAULT 'nova' CHECK (status IN ('nova','respondida','aprovada','recusada')),
   valor INTEGER, frete_id INTEGER REFERENCES fretes(id), criado_em TEXT NOT NULL
+);
+
+-- Caminhões que trabalham para outras empresas. dias usa 0=domingo ... 6=sábado.
+-- gerado_ate é o último mês cujas cobranças já foram criadas.
+CREATE TABLE IF NOT EXISTS contratos (
+  id INTEGER PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clientes(id),
+  descricao TEXT NOT NULL, valor_mensal INTEGER, dia_vencimento INTEGER NOT NULL,
+  inicio TEXT NOT NULL, fim TEXT, dias TEXT NOT NULL, observacoes TEXT,
+  ativo INTEGER NOT NULL DEFAULT 1, gerado_ate TEXT
+);
+CREATE TABLE IF NOT EXISTS contrato_veiculos (
+  contrato_id INTEGER NOT NULL REFERENCES contratos(id) ON DELETE CASCADE,
+  veiculo_id INTEGER NOT NULL REFERENCES veiculos(id), PRIMARY KEY (contrato_id, veiculo_id)
 );
 
 -- Valores sempre em centavos. cobranca_frete=1 marca a conta a receber criada pelo próprio frete.
@@ -66,9 +79,11 @@ CREATE TABLE IF NOT EXISTS lancamentos (
   vencimento TEXT NOT NULL, pago_em TEXT,
   cliente_id INTEGER REFERENCES clientes(id), fornecedor TEXT,
   frete_id INTEGER REFERENCES fretes(id), veiculo_id INTEGER REFERENCES veiculos(id),
-  cobranca_frete INTEGER NOT NULL DEFAULT 0, criado_em TEXT NOT NULL
+  cobranca_frete INTEGER NOT NULL DEFAULT 0,
+  contrato_id INTEGER REFERENCES contratos(id), competencia TEXT, criado_em TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uma_cobranca_por_frete ON lancamentos(frete_id) WHERE cobranca_frete = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS uma_cobranca_por_mes ON lancamentos(contrato_id, competencia) WHERE contrato_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS lanc_venc ON lancamentos(vencimento);
 CREATE INDEX IF NOT EXISTS lanc_pago ON lancamentos(pago_em);
 

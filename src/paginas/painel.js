@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { html, reais, dataBR, dataHoraBR, hoje, somarDias, somarMeses, mesValido, nomeMes, agora, lerFormulario, ErroDeFormulario } from '../util.js';
+import { html, reais, dataBR, dataHoraBR, hoje, somarDias, somarMeses, diaNoMes, dataValida, mesValido, nomeMes, agora, lerFormulario, ErroDeFormulario } from '../util.js';
 import { inserir, atualizar } from '../db.js';
 import * as S from '../seguranca.js';
 import * as R from '../regras.js';
@@ -10,6 +10,7 @@ const PAPEIS = { admin: 'Administração', financeiro: 'Financeiro', operacao: '
 const OPERA = ['admin', 'operacao'], FINANCAS = ['admin', 'financeiro'], TODOS = ['admin', 'financeiro', 'operacao'], ADMIN = ['admin'];
 const MENU = [
   ['/painel', 'Visão geral', TODOS], ['/painel/cotacoes', 'Cotações', OPERA], ['/painel/fretes', 'Fretes', TODOS],
+  ['/painel/agenda', 'Agenda', OPERA], ['/painel/contratos', 'Contratos', FINANCAS],
   ['/painel/financeiro', 'Financeiro', FINANCAS], ['/painel/relatorios', 'Relatórios', FINANCAS],
   ['/painel/clientes', 'Clientes', TODOS], ['/painel/motoristas', 'Motoristas', OPERA], ['/painel/veiculos', 'Veículos', OPERA],
   ['/painel/empresa', 'Dados do site', ADMIN], ['/painel/usuarios', 'Equipe', ADMIN], ['/painel/historico', 'Histórico', ADMIN],
@@ -205,12 +206,12 @@ export function rotasPainel(db, { cookieSeguro }) {
     const c = req.item;
     const linha = (k, x) => (x ? html`<div><dt>${k}</dt><dd>${x}</dd></div>` : '');
     res.painel(`Cotação de ${c.empresa || c.nome}`, html`<div class="colunas"><section class="cartao"><h2>${R.TIPOS_COTACAO[c.tipo]}</h2><dl class="dados">
-      ${linha('Origem', c.origem)}${linha('Destino', c.destino)}${linha('Item', c.carga)}${linha('Peso', c.peso_kg && `${c.peso_kg.toLocaleString('pt-BR')} kg`)}${linha('Data desejada', dataBR(c.data_coleta))}
+      ${linha('Origem', c.origem)}${linha('Destino', c.destino)}${linha('Item', c.carga)}${linha('Peso', c.peso_kg && `${c.peso_kg.toLocaleString('pt-BR')} kg`)}${linha('Data desejada', [dataBR(c.data_coleta), c.periodo].filter(Boolean).join(', '))}${linha('Acesso', c.acesso)}${linha('Ajuda para carregar', c.ajudantes)}
       ${linha('Nome', c.nome)}${linha('Empresa', c.empresa)}${linha('Mensagem', c.mensagem)}${linha('Recebida em', dataHoraBR(c.criado_em))}
       ${linha('Telefone', c.telefone && html`${c.telefone} <a href="${zapLink(c.telefone)}" target="_blank" rel="noopener">Abrir no WhatsApp</a>`)}
       ${linha('E-mail', c.email && html`<a href="mailto:${c.email}">${c.email}</a>`)}</dl></section>
       <div>${formulario(req, `/painel/cotacoes/${c.id}`, RESPOSTA, v, { erro })}
-      ${c.frete_id ? html`<p><a class="botao" href="/painel/fretes/${c.frete_id}">Ver frete criado</a></p>` : c.tipo === 'transporte' ? html`<p><a class="botao" href="/painel/fretes/novo?cotacao=${c.id}">Transformar em frete</a></p>` : ''}</div></div>`, { codigo: erro ? 422 : 200 });
+      ${c.frete_id ? html`<p><a class="botao" href="/painel/fretes/${c.frete_id}">Ver frete criado</a></p>` : c.tipo === 'empresa' ? '' : html`<p><a class="botao" href="/painel/fretes/novo?cotacao=${c.id}">Transformar em frete</a></p>`}</div></div>`, { codigo: erro ? 422 : 200 });
   };
   r.get('/painel/cotacoes/:id', achar('cotacoes'), (req, res) => telaCotacao(req, res, req.item));
   r.post('/painel/cotacoes/:id', achar('cotacoes'), (req, res) => tentar(() => {
@@ -225,7 +226,7 @@ export function rotasPainel(db, { cookieSeguro }) {
   const camposFrete = (atual = {}, cot) => ({
     cliente_id: { rotulo: 'Cliente', tipo: 'select', obrigatorio: true, largo: true, opcoes: [...(cot ? [['novo', `Cadastrar ${cot.empresa || cot.nome} como novo cliente`]] : []), ...opcoes('clientes', 'nome', atual.cliente_id)] },
     origem: { rotulo: 'Origem', obrigatorio: true }, destino: { rotulo: 'Destino', obrigatorio: true },
-    carga: { rotulo: 'Carga' }, peso_kg: { rotulo: 'Peso em kg', tipo: 'numero' },
+    carga: { rotulo: 'Carga', max: 2000 }, peso_kg: { rotulo: 'Peso em kg', tipo: 'numero' },
     motorista_id: { rotulo: 'Motorista', tipo: 'select', vazio: 'A definir', opcoes: opcoes('motoristas', 'nome', atual.motorista_id) },
     veiculo_id: { rotulo: 'Veículo', tipo: 'select', vazio: 'A definir', opcoes: opcoes('veiculos', VEICULO, atual.veiculo_id) },
     data_coleta: { rotulo: 'Data da coleta', tipo: 'date' }, previsao_entrega: { rotulo: 'Previsão de entrega', tipo: 'date' },
@@ -256,7 +257,7 @@ export function rotasPainel(db, { cookieSeguro }) {
   r.get('/painel/fretes/novo', so(OPERA), (req, res) => {
     const c = cotacaoDe(req.query.cotacao);
     const cliente = c?.email && um('SELECT id FROM clientes WHERE ativo=1 AND lower(email)=lower(?)', c.email);
-    telaNovoFrete(req, res, c ? { origem: c.origem, destino: c.destino, carga: c.carga, peso_kg: c.peso_kg, data_coleta: c.data_coleta, valor: c.valor, observacoes: c.mensagem, cliente_id: cliente?.id ?? 'novo' } : {}, c);
+    telaNovoFrete(req, res, c ? { origem: c.origem, destino: c.destino, carga: c.carga, peso_kg: c.peso_kg, data_coleta: c.data_coleta, valor: c.valor, observacoes: [c.periodo && `Horário: ${c.periodo}`, c.acesso && `Acesso: ${c.acesso}`, c.ajudantes && `Ajuda para carregar: ${c.ajudantes}`, c.mensagem].filter(Boolean).join('\n'), cliente_id: cliente?.id ?? 'novo' } : {}, c);
   });
   r.post('/painel/fretes/novo', so(OPERA), (req, res) => {
     const cot = cotacaoDe(req.body.cotacao);
@@ -268,7 +269,7 @@ export function rotasPainel(db, { cookieSeguro }) {
         return R.criarFrete(db, d, { vencimento, cotacaoId: cot?.id });
       })();
       log(req, `Criou o frete ${f.codigo}`);
-      res.voltar(`/painel/fretes/${f.id}`, `Frete criado. Envie o código ${f.codigo} ao cliente para o rastreio.`);
+      res.voltar(`/painel/fretes/${f.id}`, `Frete criado. Envie o código ${f.codigo} ao cliente para o rastreio.${R.avisoDeConflito(db, f.id)}`);
     }, (e) => telaNovoFrete(req, res, req.body, cot, e));
   });
 
@@ -321,8 +322,72 @@ export function rotasPainel(db, { cookieSeguro }) {
   r.get('/painel/fretes/:id/editar', so(OPERA), achar('fretes'), (req, res) => telaEditarFrete(req, res, { ...req.item, vencimento: R.cobrancaDoFrete(db, req.item.id)?.vencimento }));
   r.post('/painel/fretes/:id/editar', so(OPERA), achar('fretes'), (req, res) => tentar(() => {
     const { d, vencimento } = lerFrete(req.body, camposFrete(req.item)); R.editarFrete(db, req.item.id, d, { vencimento });
-    log(req, `Alterou o frete ${req.item.codigo}`); res.voltar(`/painel/fretes/${req.item.id}`, 'Frete atualizado.');
+    log(req, `Alterou o frete ${req.item.codigo}`); res.voltar(`/painel/fretes/${req.item.id}`, 'Frete atualizado.' + R.avisoDeConflito(db, req.item.id));
   }, (e) => telaEditarFrete(req, res, req.body, e)));
+
+  // ---------- Agenda ----------
+  const SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  r.get('/painel/agenda', so(OPERA), (req, res) => {
+    const ref = dataValida(req.query.dia ?? '') ? req.query.dia : hoje();
+    const semana = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+    const seg = somarDias(ref, -((semana(ref) + 6) % 7));
+    const dias = Array.from({ length: 7 }, (_, i) => somarDias(seg, i));
+    const mapa = R.agenda(db, dias);
+    const veiculos = todos('SELECT id, placa, modelo FROM veiculos WHERE ativo=1 ORDER BY placa');
+    const pedidos = todos("SELECT id, nome, empresa, tipo, data_coleta FROM cotacoes WHERE status IN ('nova','respondida') AND data_coleta BETWEEN ? AND ? ORDER BY id", dias[0], dias[6]);
+    const fds = (d) => ([0, 6].includes(semana(d)) ? 'fds' : '');
+    const item = (i) => (i.tipo === 'frete' ? html`<a class="ocupado" href="/painel/fretes/${i.id}">${i.nome}<small>${i.origem} → ${i.destino}</small></a>` : html`<span class="contrato">${i.nome}<small>Contrato</small></span>`);
+    const linha = (rot, v) => html`<tr><th scope="row">${rot}</th>${dias.map((d) => { const x = mapa.get(`${v}|${d}`); return html`<td class="${fds(d)}">${x ? x.map(item) : v ? html`<span class="livre">Livre</span>` : ''}</td>`; })}</tr>`;
+    const livres = (d) => veiculos.filter((v) => !mapa.has(`${v.id}|${d}`)).length;
+    res.painel('Agenda', html`<nav class="filtros" aria-label="Semana"><a href="?dia=${somarDias(seg, -7)}">Semana anterior</a><a href="/painel/agenda">Esta semana</a><a href="?dia=${somarDias(seg, 7)}">Próxima semana</a></nav>
+      ${veiculos.length ? html`<p class="somas"><span>Livres no sábado, ${dataBR(dias[5])}: <strong>${livres(dias[5])} de ${veiculos.length}</strong></span><span>Livres no domingo, ${dataBR(dias[6])}: <strong>${livres(dias[6])} de ${veiculos.length}</strong></span></p>` : ''}
+      ${veiculos.length ? html`<div class="cartao rolar"><table class="agenda"><thead><tr><th>Caminhão</th>${dias.map((d) => html`<th class="${fds(d)}" ${d === hoje() ? html`aria-current="date"` : ''}>${SEMANA[semana(d)]} ${dataBR(d).slice(0, 5)}</th>`)}</tr></thead><tbody>
+        ${veiculos.map((v) => linha(html`${v.placa}<small>${v.modelo}</small>`, v.id))}
+        ${dias.some((d) => mapa.has(`0|${d}`)) ? linha('Sem caminhão definido', 0) : ''}
+        ${pedidos.length ? html`<tr><th scope="row">Pedidos do site<small>Aguardando resposta ou aceite</small></th>${dias.map((d) => html`<td class="${fds(d)}">${pedidos.filter((p) => p.data_coleta === d).map((p) => html`<a class="pedido" href="/painel/cotacoes/${p.id}">${p.empresa || p.nome}<small>${R.TIPOS_COTACAO[p.tipo]}</small></a>`)}</td>`)}</tr>` : ''}
+      </tbody></table></div>` : vazio('Cadastre os caminhões para ver a agenda.', html`<a class="botao" href="/painel/veiculos/novo">Cadastrar veículo</a>`)}`,
+    { acao: html`<a class="botao" href="/painel/fretes/novo">Criar frete</a>` });
+  });
+
+  // ---------- Contratos ----------
+  r.use('/painel/contratos', so(FINANCAS));
+  const camposContrato = (atual = {}) => ({
+    cliente_id: { rotulo: 'Empresa contratante', tipo: 'select', obrigatorio: true, opcoes: opcoes('clientes', 'nome', atual.cliente_id) },
+    descricao: { rotulo: 'Nome do contrato', obrigatorio: true, dica: 'Aparece na cobrança' },
+    valor_mensal: { rotulo: 'Valor fixo por mês', tipo: 'dinheiro', positivo: true, dica: 'Deixe vazio se a empresa paga por entrega. Nesse caso, lance os fretes ou receitas.' },
+    dia_vencimento: { rotulo: 'Dia do vencimento', tipo: 'numero', obrigatorio: true, dica: 'De 1 a 31' },
+    inicio: { rotulo: 'Início', tipo: 'date', obrigatorio: true }, fim: { rotulo: 'Fim', tipo: 'date' },
+    dias: { rotulo: 'Dias em que os caminhões trabalham', tipo: 'select', obrigatorio: true, semVazio: true, largo: true, opcoes: R.DIAS_CONTRATO },
+    observacoes: { rotulo: 'Observações', tipo: 'textarea', largo: true },
+  });
+  r.get('/painel/contratos', (req, res) => {
+    const ativo = req.query.inativos ? 0 : 1;
+    const itens = todos(`SELECT k.*, c.nome, (SELECT count(*) FROM contrato_veiculos WHERE contrato_id=k.id) n FROM contratos k JOIN clientes c ON c.id=k.cliente_id WHERE k.ativo=? ORDER BY c.nome COLLATE NOCASE`, ativo);
+    const novo = html`<a class="botao" href="/painel/contratos/novo">Cadastrar contrato</a>`;
+    res.painel('Contratos', html`${filtros('/painel/contratos', [['', 'Ativos'], ['?inativos=1', 'Encerrados']], ativo ? '' : '?inativos=1')}
+      ${itens.length ? tabela(['Contrato', 'Empresa', '#Caminhões', '#Valor por mês', 'Fim'], itens.map((k) => html`<tr><td><a href="/painel/contratos/${k.id}">${k.descricao}</a></td><td>${k.nome}</td><td class="n">${k.n}</td><td class="n">${k.valor_mensal ? reais(k.valor_mensal) : 'Por entrega'}</td><td>${k.fim ? html`${dataBR(k.fim)} ${k.fim < hoje() ? etiqueta('atraso', 'Terminou') : ''}` : 'Sem data'}</td></tr>`)) : vazio(ativo ? 'Nenhum contrato cadastrado. Cadastre as empresas que usam os seus caminhões para ocupar a agenda e gerar a cobrança do mês.' : 'Nenhum contrato encerrado.', ativo ? novo : '')}`, { acao: novo });
+  });
+  const telaContrato = (req, res, v, marcados, erro) => {
+    const k = req.item, u = `/painel/contratos/${k?.id ?? 'novo'}`;
+    const vs = todos('SELECT id, placa, modelo FROM veiculos WHERE ativo=1 OR id IN (SELECT veiculo_id FROM contrato_veiculos WHERE contrato_id=?) ORDER BY placa', k?.id ?? 0);
+    res.painel(k ? k.descricao : 'Cadastrar contrato', html`${formulario(req, u, camposContrato(k), v, { erro, extra: html`<fieldset class="largo marcar"><legend>Caminhões deste contrato</legend>${vs.length ? vs.map((x) => html`<label><input type="checkbox" name="v_${x.id}" value="1" ${marcados.includes(x.id) ? html`checked` : ''}> ${x.placa} ${x.modelo}</label>`) : html`<p class="dica">Nenhum veículo cadastrado.</p>`}</fieldset>` })}
+      ${k ? html`<div class="acoes">${botaoPost(req, u + '/ativo', k.ativo ? 'Encerrar contrato' : 'Reativar contrato', k.ativo ? { confirmar: 'Encerrar este contrato? As cobranças em aberto deste mês em diante serão removidas.' } : {})}</div>` : ''}`, { codigo: erro ? 422 : 200 });
+  };
+  const veiculosDe = (corpo) => todos('SELECT id FROM veiculos').map((v) => v.id).filter((id) => corpo[`v_${id}`]);
+  const gravarContrato = (req, res) => tentar(() => {
+    const d = lerFormulario(req.body, camposContrato(req.item));
+    if (d.dia_vencimento < 1 || d.dia_vencimento > 31) throw new ErroDeFormulario('Dia do vencimento: use de 1 a 31.');
+    R.salvarContrato(db, req.item?.id, d, veiculosDe(req.body));
+    log(req, `Salvou o contrato ${d.descricao}`); res.voltar('/painel/contratos', d.valor_mensal ? 'Contrato salvo. As cobranças deste mês e do próximo já estão no financeiro.' : 'Contrato salvo.');
+  }, (e) => telaContrato(req, res, req.body, veiculosDe(req.body), e));
+  r.get('/painel/contratos/novo', (req, res) => telaContrato(req, res, { inicio: hoje() }, []));
+  r.post('/painel/contratos/novo', gravarContrato);
+  r.get('/painel/contratos/:id', achar('contratos'), (req, res) => telaContrato(req, res, req.item, todos('SELECT veiculo_id id FROM contrato_veiculos WHERE contrato_id=?', req.item.id).map((x) => x.id)));
+  r.post('/painel/contratos/:id', achar('contratos'), gravarContrato);
+  r.post('/painel/contratos/:id/ativo', achar('contratos'), (req, res) => {
+    R.alternarContrato(db, req.item.id, req.item.ativo ? 0 : 1);
+    log(req, `${req.item.ativo ? 'Encerrou' : 'Reativou'} o contrato ${req.item.descricao}`); res.voltar('/painel/contratos', req.item.ativo ? 'Contrato encerrado.' : 'Contrato reativado.');
+  });
 
   // ---------- Financeiro ----------
   r.use('/painel/financeiro', so(FINANCAS));
@@ -380,10 +445,7 @@ export function rotasPainel(db, { cookieSeguro }) {
       if (n < 1 || n > 60) throw new ErroDeFormulario('Repetir por quantos meses: use de 1 a 60.');
       db.transaction(() => {
         for (let i = 0; i < n; i++) {
-          // Dia 31 vira o último dia nos meses mais curtos.
-          const mes = somarMeses(d.vencimento.slice(0, 7), i), ultimo = somarDias(somarMeses(mes, 1) + '-01', -1);
-          const alvo = `${mes}-${d.vencimento.slice(8)}`;
-          inserir(db, 'lancamentos', { ...d, tipo, vencimento: alvo > ultimo ? ultimo : alvo, descricao: n > 1 ? `${d.descricao} (${i + 1}/${n})` : d.descricao, criado_em: agora() });
+          inserir(db, 'lancamentos', { ...d, tipo, vencimento: diaNoMes(somarMeses(d.vencimento.slice(0, 7), i), Number(d.vencimento.slice(8))), descricao: n > 1 ? `${d.descricao} (${i + 1}/${n})` : d.descricao, criado_em: agora() });
         }
         log(req, `Lançou ${tipo === 'receber' ? 'receita' : 'despesa'} ${d.descricao}, ${n}x ${reais(d.valor)}`);
       })();

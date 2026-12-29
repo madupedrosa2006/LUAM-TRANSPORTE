@@ -1,15 +1,15 @@
 // Regras do negócio: tudo o que liga cotação, frete e financeiro passa por aqui.
 import { randomInt } from 'node:crypto';
 import { inserir, atualizar } from './db.js';
-import { agora, hoje, somarDias, somarMeses, ErroDeFormulario } from './util.js';
+import { agora, hoje, somarDias, somarMeses, diaNoMes, ErroDeFormulario } from './util.js';
 
 export const STATUS_FRETE = {
   agendado: 'Agendado', coletado: 'Coletado', em_transito: 'Em trânsito', entregue: 'Entregue', cancelado: 'Cancelado',
 };
 export const STATUS_COTACAO = { nova: 'Nova', respondida: 'Respondida', aprovada: 'Aprovada', recusada: 'Recusada' };
-export const TIPOS_COTACAO = { transporte: 'Transporte de carga', locacao: 'Locação', outro: 'Outro serviço' };
+export const TIPOS_COTACAO = { frete: 'Frete rápido', mudanca: 'Mudança', empresa: 'Entregas para empresa, por contrato', outro: 'Outro serviço' };
 export const CATEGORIAS = {
-  receber: ['Frete', 'Locação', 'Serviços', 'Outras receitas'],
+  receber: ['Frete', 'Contrato', 'Outras receitas'],
   pagar: ['Combustível', 'Pedágio', 'Manutenção', 'Pneus', 'Salários', 'Diárias', 'Seguro', 'Impostos e taxas',
     'Aluguel', 'Escritório', 'Outras despesas'],
 };
@@ -23,9 +23,11 @@ export const proximosStatus = (s) => PROXIMOS[s];
 
 export const PADRAO_CONFIG = {
   nome: 'LUAM Transportes', cnpj: '', telefone: '', whatsapp: '', email: '', endereco: '',
-  chamada: 'Sua carga na estrada, você no controle.',
-  apresentacao: 'Peça uma cotação pelo site e acompanhe cada etapa do transporte com o código de rastreio.',
-  servicos: '',
+  chamada: 'Frete rápido e mudança no Recife e região.',
+  apresentacao: 'Conte o que precisa levar e receba o valor. Nos fins de semana, normalmente temos mais caminhões disponíveis.',
+  servicos: 'Frete rápido: Buscamos e entregamos no Recife e na região metropolitana.\n'
+    + 'Mudança: Levamos móveis e caixas de um endereço ao outro.\n'
+    + 'Entregas para empresas: Atendimento por contrato na região metropolitana e no interior.',
 };
 export const lerConfig = (db) => ({
   ...PADRAO_CONFIG,
@@ -97,6 +99,83 @@ export function mudarStatus(db, id, { status, local, descricao }) {
     atualizar(db, 'fretes', id, { status });
     inserir(db, 'frete_eventos', { frete_id: id, status, local, descricao, criado_em: agora() });
   })();
+}
+
+// ---------- Contratos ----------
+export const DIAS_CONTRATO = [['12345', 'Segunda a sexta'], ['123456', 'Segunda a sábado'], ['0123456', 'Todos os dias']];
+
+const vencimentoDe = (c, mes) => {
+  const v = diaNoMes(mes, c.dia_vencimento);
+  return v < c.inicio ? c.inicio : v;
+};
+
+/** Cria as cobranças que faltam até o mês que vem. Pode rodar quantas vezes for preciso: gerado_ate evita repetição. */
+export function gerarCobrancas(db) {
+  const atual = hoje().slice(0, 7), limite = somarMeses(atual, 1);
+  db.transaction(() => {
+    for (const c of db.prepare('SELECT * FROM contratos WHERE ativo=1 AND valor_mensal>0').all()) {
+      const inicio = c.inicio.slice(0, 7);
+      let mes = c.gerado_ate ? somarMeses(c.gerado_ate, 1) : atual;
+      if (mes < inicio) mes = inicio;
+      for (; mes <= limite && (!c.fim || mes <= c.fim.slice(0, 7)); mes = somarMeses(mes, 1)) {
+        inserir(db, 'lancamentos', {
+          tipo: 'receber', categoria: 'Contrato', descricao: `${c.descricao}, ${mes.split('-').reverse().join('/')}`,
+          valor: c.valor_mensal, vencimento: vencimentoDe(c, mes), cliente_id: c.cliente_id, contrato_id: c.id, competencia: mes, criado_em: agora(),
+        });
+        atualizar(db, 'contratos', c.id, { gerado_ate: mes });
+      }
+    }
+  })();
+}
+
+/** Salva o contrato e refaz as cobranças em aberto deste mês em diante. As já recebidas não mudam. */
+export function salvarContrato(db, id, dados, veiculos) {
+  if (dados.fim && dados.fim < dados.inicio) throw new ErroDeFormulario('O fim do contrato não pode ser antes do início.');
+  return db.transaction(() => {
+    if (id) atualizar(db, 'contratos', id, dados); else id = inserir(db, 'contratos', dados);
+    db.prepare('DELETE FROM contrato_veiculos WHERE contrato_id=?').run(id);
+    for (const veiculo_id of veiculos) inserir(db, 'contrato_veiculos', { contrato_id: id, veiculo_id });
+    refazerCobrancas(db, id);
+    return id;
+  })();
+}
+export function alternarContrato(db, id, ativo) {
+  db.transaction(() => { atualizar(db, 'contratos', id, { ativo }); refazerCobrancas(db, id); })();
+}
+function refazerCobrancas(db, id) {
+  const atual = hoje().slice(0, 7);
+  db.prepare('DELETE FROM lancamentos WHERE contrato_id=? AND pago_em IS NULL AND competencia>=?').run(id, atual);
+  const { m } = db.prepare('SELECT max(competencia) m FROM lancamentos WHERE contrato_id=? AND competencia>=?').get(id, atual);
+  atualizar(db, 'contratos', id, { gerado_ate: m ?? somarMeses(atual, -1) });
+  gerarCobrancas(db);
+}
+
+// ---------- Agenda dos caminhões ----------
+/** O que ocupa cada veículo em cada dia. Chaves: "veiculo|dia" e "0|dia" para fretes ainda sem veículo. */
+export function agenda(db, dias) {
+  const mapa = new Map();
+  const por = (v, d, item) => { const k = `${v}|${d}`; mapa.set(k, [...(mapa.get(k) ?? []), item]); };
+  const de = dias[0], ate = dias.at(-1);
+  const contratos = db.prepare(`SELECT cv.veiculo_id, k.dias, k.inicio, k.fim, c.nome FROM contratos k
+    JOIN contrato_veiculos cv ON cv.contrato_id=k.id JOIN clientes c ON c.id=k.cliente_id
+    WHERE k.ativo=1 AND k.inicio<=? AND coalesce(k.fim, '9999')>=?`).all(ate, de);
+  const fretes = db.prepare(`SELECT f.id, f.veiculo_id, f.origem, f.destino, f.data_coleta ini, c.nome,
+    max(f.data_coleta, coalesce(f.previsao_entrega, f.data_coleta)) fim FROM fretes f JOIN clientes c ON c.id=f.cliente_id
+    WHERE f.status<>'cancelado' AND f.data_coleta<=? AND max(f.data_coleta, coalesce(f.previsao_entrega, f.data_coleta))>=? ORDER BY f.id`).all(ate, de);
+  for (const d of dias) {
+    const semana = String(new Date(d + 'T12:00:00Z').getUTCDay());
+    for (const c of contratos) if (c.dias.includes(semana) && c.inicio <= d && (!c.fim || c.fim >= d)) por(c.veiculo_id, d, { tipo: 'contrato', nome: c.nome });
+    for (const f of fretes) if (f.ini <= d && f.fim >= d) por(f.veiculo_id ?? 0, d, { tipo: 'frete', ...f });
+  }
+  return mapa;
+}
+
+/** Aviso, e não bloqueio: um caminhão pode fazer mais de um frete no mesmo dia. */
+export function avisoDeConflito(db, freteId) {
+  const f = db.prepare('SELECT * FROM fretes WHERE id=?').get(freteId);
+  if (!f.veiculo_id || !f.data_coleta) return '';
+  const itens = (agenda(db, [f.data_coleta]).get(`${f.veiculo_id}|${f.data_coleta}`) ?? []).filter((i) => i.id !== f.id);
+  return itens.length ? ` Atenção: o caminhão já está ocupado nesse dia com ${itens.map((i) => i.nome).join(' e ')}.` : '';
 }
 
 // ---------- Números do financeiro ----------

@@ -21,6 +21,11 @@ export const somarMeses = (mes, n) => {
   const [a, m] = mes.split('-').map(Number);
   return new Date(Date.UTC(a, m - 1 + n, 1)).toISOString().slice(0, 7);
 };
+/** Dia 31 vira o último dia nos meses mais curtos. */
+export const diaNoMes = (mes, dia) => {
+  const ultimo = somarDias(somarMeses(mes, 1) + '-01', -1), alvo = `${mes}-${String(dia).padStart(2, '0')}`;
+  return alvo > ultimo ? ultimo : alvo;
+};
 export const dataBR = (d) => (d ? d.slice(0, 10).split('-').reverse().join('/') : '');
 export const dataHoraBR = (iso) => new Date(iso).toLocaleString('pt-BR',
   { timeZone: FUSO, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });

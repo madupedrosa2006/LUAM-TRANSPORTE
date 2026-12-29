@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { abrirBanco, inserir } from '../src/db.js';
 import { criarApp } from '../src/app.js';
 import { hashSenha } from '../src/seguranca.js';
-import { cobrancaDoFrete, fluxoMensal } from '../src/regras.js';
-import { centavos, hoje, somarDias } from '../src/util.js';
+import { cobrancaDoFrete, fluxoMensal, gerarCobrancas, agenda } from '../src/regras.js';
+import { centavos, hoje, somarDias, somarMeses } from '../src/util.js';
 
 const db = abrirBanco(':memory:');
 let srv, url; const cookies = {}, tokens = {};
@@ -36,19 +36,19 @@ test('lê valores em reais', () => {
 
 test('painel exige login, papel certo e token do formulário', async () => {
   assert.equal((await pedir('/painel/financeiro')).local, '/entrar');
-  for (const p of ['/painel/financeiro', '/painel/relatorios', '/painel/financeiro/exportar.csv', '/painel/usuarios', '/painel/empresa', '/painel/historico']) assert.equal((await pedir(p, { quem: 'operacao' })).status, 403, p);
+  for (const p of ['/painel/financeiro', '/painel/contratos', '/painel/relatorios', '/painel/financeiro/exportar.csv', '/painel/usuarios', '/painel/empresa', '/painel/historico']) assert.equal((await pedir(p, { quem: 'operacao' })).status, 403, p);
   for (const p of ['/painel/cotacoes', '/painel/usuarios', '/painel/veiculos']) assert.equal((await pedir(p, { quem: 'financeiro' })).status, 403, p);
   assert.equal((await pedir('/painel/clientes/novo', { quem: 'admin', corpo: { nome: 'X' }, csrf: false })).status, 403);
   assert.ok(!(await pedir('/painel', { quem: 'operacao' })).texto.includes('A receber'));
 });
 
 test('todas as telas abrem para a administração', async () => {
-  for (const p of ['', '/cotacoes', '/fretes', '/fretes/novo', '/financeiro', '/financeiro/novo?tipo=pagar', '/financeiro/novo?tipo=receber', '/relatorios', '/clientes', '/clientes/novo', '/motoristas/novo', '/veiculos/novo', '/empresa', '/usuarios', '/usuarios/novo', '/historico', '/senha']) assert.equal((await pedir('/painel' + p, { quem: 'admin' })).status, 200, p);
+  for (const p of ['', '/cotacoes', '/fretes', '/agenda', '/contratos', '/contratos/novo', '/fretes/novo', '/financeiro', '/financeiro/novo?tipo=pagar', '/financeiro/novo?tipo=receber', '/relatorios', '/clientes', '/clientes/novo', '/motoristas/novo', '/veiculos/novo', '/empresa', '/usuarios', '/usuarios/novo', '/historico', '/senha']) assert.equal((await pedir('/painel' + p, { quem: 'admin' })).status, 200, p);
   assert.equal((await pedir('/painel/fretes/9999', { quem: 'admin' })).status, 404);
 });
 
 test('do pedido no site até o dinheiro recebido', async () => {
-  const pedido = { tipo: 'transporte', nome: '<script>x</script>', origem: 'Fortaleza', destino: 'Natal', carga: 'Caixas', telefone: '85900000000' };
+  const pedido = { tipo: 'mudanca', nome: '<script>x</script>', origem: 'Fortaleza', destino: 'Natal', carga: 'Caixas', telefone: '85900000000' };
   assert.equal((await pedir('/cotacao', { corpo: { ...pedido, telefone: '' } })).status, 422);
   assert.equal((await pedir('/cotacao', { corpo: { ...pedido, destino: '' } })).status, 422);
   assert.equal((await pedir('/cotacao', { corpo: pedido })).status, 303);
@@ -88,6 +88,34 @@ test('cancelar frete remove a cobrança em aberto', async () => {
   const f = um('SELECT * FROM fretes ORDER BY id DESC');
   await pedir(`/painel/fretes/${f.id}/status`, { quem: 'operacao', corpo: { status: 'cancelado' } });
   assert.equal(cobrancaDoFrete(db, f.id), undefined);
+});
+
+test('contrato gera uma cobrança por mês e ocupa a agenda só nos dias combinados', async () => {
+  const mes = hoje().slice(0, 7), cliente = um('SELECT id FROM clientes').id;
+  const v = inserir(db, 'veiculos', { placa: 'AAA0A00' });
+  const corpo = { cliente_id: cliente, descricao: 'Rota', valor_mensal: '5.000', dia_vencimento: '31', inicio: mes + '-01', dias: '12345', [`v_${v}`]: '1' };
+  assert.equal((await pedir('/painel/contratos/novo', { quem: 'financeiro', corpo })).status, 303);
+  const k = um('SELECT id FROM contratos').id;
+  const cobs = () => db.prepare('SELECT * FROM lancamentos WHERE contrato_id=? ORDER BY competencia').all(k);
+  gerarCobrancas(db);
+  assert.deepEqual(cobs().map((c) => [c.competencia, c.valor]), [[mes, 500000], [somarMeses(mes, 1), 500000]]);
+
+  await pedir(`/painel/financeiro/${cobs()[0].id}/pagar`, { quem: 'financeiro', corpo: {} });
+  await pedir(`/painel/contratos/${k}`, { quem: 'financeiro', corpo: { ...corpo, valor_mensal: '6.000' } });
+  assert.deepEqual(cobs().map((c) => c.valor), [500000, 600000], 'mês recebido não muda');
+
+  await pedir(`/painel/financeiro/${cobs()[1].id}/excluir`, { quem: 'financeiro', corpo: {} });
+  gerarCobrancas(db);
+  assert.equal(cobs().length, 1, 'cobrança excluída não volta sozinha');
+  await pedir(`/painel/contratos/${k}/ativo`, { quem: 'financeiro', corpo: {} });
+  await pedir(`/painel/contratos/${k}/ativo`, { quem: 'financeiro', corpo: {} });
+  assert.equal(cobs().length, 2, 'reativar refaz a cobrança em aberto');
+
+  const sexta = '2030-01-04', sabado = '2030-01-05', mapa = agenda(db, [sexta, sabado]);
+  assert.ok(mapa.has(`${v}|${sexta}`) && !mapa.has(`${v}|${sabado}`));
+  await pedir('/painel/fretes/novo', { quem: 'operacao', corpo: { cliente_id: cliente, origem: 'A', destino: 'B', valor: '100', veiculo_id: v, data_coleta: sabado } });
+  assert.ok(agenda(db, [sabado]).has(`${v}|${sabado}`));
+  assert.ok((await pedir(`/painel/agenda?dia=${sabado}`, { quem: 'operacao' })).texto.includes('Livre'));
 });
 
 test('parcelas respeitam o fim do mês e a planilha neutraliza fórmulas', async () => {

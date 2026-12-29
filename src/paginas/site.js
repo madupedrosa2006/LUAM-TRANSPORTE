@@ -7,11 +7,13 @@ import { campos, caixaErro } from '../componentes.js';
 
 const COTACAO = {
   tipo: { rotulo: 'Do que você precisa', tipo: 'select', obrigatorio: true, semVazio: true, largo: true, opcoes: Object.entries(TIPOS_COTACAO) },
-  origem: { rotulo: 'Cidade de coleta ou retirada', obrigatorio: true, dica: 'Cidade e estado' },
-  destino: { rotulo: 'Cidade de entrega', dica: 'Necessária para transporte' },
-  carga: { rotulo: 'O que vai ser transportado ou alugado', obrigatorio: true, largo: true },
-  peso_kg: { rotulo: 'Peso aproximado em kg', tipo: 'numero' },
+  origem: { rotulo: 'De onde sai', obrigatorio: true, dica: 'Bairro e cidade' },
+  destino: { rotulo: 'Para onde vai', dica: 'Bairro e cidade. Necessário para frete e mudança' },
+  carga: { rotulo: 'O que vai ser levado', tipo: 'textarea', obrigatorio: true, largo: true, dica: 'Por exemplo: geladeira, cama de casal e 15 caixas' },
   data_coleta: { rotulo: 'Data desejada', tipo: 'date' },
+  periodo: { rotulo: 'Melhor horário', tipo: 'select', vazio: 'Qualquer horário', opcoes: [['Manhã', 'Manhã'], ['Tarde', 'Tarde']] },
+  acesso: { rotulo: 'Andar, escada ou elevador', dica: 'Nos dois endereços, se souber' },
+  ajudantes: { rotulo: 'Precisa de ajuda para carregar', tipo: 'select', vazio: 'Ainda não sei', opcoes: [['Sim', 'Sim'], ['Não', 'Não']] },
   nome: { rotulo: 'Seu nome', obrigatorio: true, auto: 'name' },
   empresa: { rotulo: 'Empresa', auto: 'organization' },
   telefone: { rotulo: 'Telefone ou WhatsApp', tipo: 'tel', max: 30, auto: 'tel', dica: 'Informe o telefone ou o e-mail' },
@@ -68,7 +70,7 @@ function inicio(cfg, valores, erro) {
   </div></section>
   ${servicos.length ? html`<section class="faixa bloco"><h2>O que fazemos</h2><dl class="servicos">${servicos.map(([t, d]) => html`<div><dt>${t}</dt><dd>${d}</dd></div>`)}</dl></section>` : ''}
   <section class="faixa bloco dupla" id="cotacao">
-    <div><h2>Peça sua cotação</h2><p>Conte o que você precisa transportar ou alugar.</p>
+    <div><h2>Peça sua cotação</h2><p>Quanto mais detalhes, mais certo sai o valor.</p>
       <ol class="rota"><li><strong>Você envia o pedido</strong>Ele chega direto para a nossa equipe.</li><li><strong>Nós respondemos com o valor</strong>Pelo telefone ou e-mail que você informar.</li><li><strong>Você acompanha a entrega</strong>Com o código de rastreio, aqui no site.</li></ol></div>
     ${formCotacao(valores, erro)}
   </section>`);
@@ -86,7 +88,7 @@ export function rotasSite(db) {
     try {
       if (req.body?.site) return res.redirect(303, '/cotacao/recebida'); // robô caiu na isca
       const d = lerFormulario(req.body, COTACAO);
-      if (d.tipo === 'transporte' && !d.destino) throw new ErroDeFormulario('Informe a cidade de entrega para pedir um transporte.');
+      if (['frete', 'mudanca'].includes(d.tipo) && !d.destino) throw new ErroDeFormulario('Informe para onde vai o frete ou a mudança.');
       if (!d.telefone && !d.email) throw new ErroDeFormulario('Informe um telefone ou um e-mail para respondermos.');
       if (!limite.permitido(req.ip)) throw new ErroDeFormulario('Recebemos muitos pedidos seguidos. Tente de novo em uma hora.');
       inserir(db, 'cotacoes', { ...d, criado_em: agora() });

@@ -10,7 +10,8 @@ document.addEventListener('submit', (e) => {
 });
 addEventListener('pageshow', () => document.querySelectorAll('form[data-enviado]').forEach((f) => delete f.dataset.enviado));
 
-for (const g of document.querySelectorAll('.grafico')) {
+function ligarGraficos() {
+ for (const g of document.querySelectorAll('.grafico')) {
   let balao;
   const sair = () => { balao?.remove(); balao = null; };
   const mostrar = (e) => {
@@ -28,3 +29,5 @@ for (const g of document.querySelectorAll('.grafico')) {
     m.addEventListener('pointerleave', sair); m.addEventListener('blur', sair);
   }
 }
+}
+ligarGraficos();

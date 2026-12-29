@@ -2,17 +2,17 @@
 
 Site público e sistema de gestão em uma única aplicação.
 
-**Site:** pedido de cotação (transporte, locação ou outro serviço), rastreio por código e página de privacidade.
+**Site:** pedido de cotação de frete rápido e mudança, rastreio por código e página de privacidade.
 
-**Área da empresa (`/entrar`):** cotações, fretes, clientes, motoristas, veículos, contas a pagar e a receber, relatórios, equipe e histórico de ações.
+**Área da empresa (`/entrar`):** cotações, fretes, agenda semanal dos caminhões, contratos com empresas, clientes, motoristas, veículos, contas a pagar e a receber, relatórios, equipe e histórico de ações.
 
-Como as partes se ligam: a cotação do site vira frete, o frete cria a conta a receber e o código de rastreio, e as despesas lançadas no frete entram no financeiro e no resultado de cada veículo.
+Como as partes se ligam: a cotação do site vira frete, o frete cria a conta a receber e o código de rastreio, e as despesas lançadas no frete entram no financeiro e no resultado de cada veículo. Contratos com valor fixo criam a cobrança todo mês e ocupam a agenda nos dias combinados.
 
 | Acesso | O que vê |
 |---|---|
 | Administração | Tudo, inclusive equipe, dados do site e histórico |
-| Financeiro | Financeiro, relatórios, fretes e clientes |
-| Operação | Cotações, fretes, frota e clientes, sem o financeiro |
+| Financeiro | Financeiro, contratos, relatórios, fretes e clientes |
+| Operação | Cotações, fretes, agenda, frota e clientes, sem o financeiro |
 
 ## Conhecer com dados inventados
 
