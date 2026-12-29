@@ -6,8 +6,8 @@ aside{background:#fff;border-right:1px solid var(--linha);padding:1.25rem 0}asid
 .menu nav a[aria-current]{background:var(--marinho);color:#fff;font-weight:800}
 .quem{border-top:1px solid var(--linha);margin-top:1.25rem;padding:1.1rem 1.25rem 0;display:flex;flex-direction:column;align-items:flex-start;gap:.3rem;font-size:.92rem}.quem span{color:var(--suave)}
 main{padding:1.75rem clamp(1rem,3vw,2.5rem) 4rem;max-width:80rem;width:100%}
-.cabeca{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between;align-items:center;margin-bottom:1.4rem}.cabeca h1{font-size:1.9rem;overflow-wrap:anywhere}
-h2{font-size:1.2rem;margin-bottom:.9rem}
+.cabeca{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between;align-items:center;margin-bottom:1.4rem}.cabeca h1{font-size:1.6rem;overflow-wrap:anywhere}
+h2{font-size:1.05rem;margin-bottom:.9rem}
 .cartao{background:#fff;border:1px solid var(--linha);border-radius:6px;padding:1.25rem;margin-bottom:1.25rem}.cartao>:last-child{margin-bottom:0}form.cartao{max-width:52rem}
 .colunas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 1.25rem;align-items:start}
 .numeros{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1px;background:var(--linha);border:1px solid var(--linha);border-radius:6px;overflow:hidden;margin-bottom:1.25rem}
