@@ -21,7 +21,7 @@ export function criarApp(db, { proxies = 0, cookieSeguro = false } = {}) {
   });
   app.get('/saude', (req, res) => { db.prepare('SELECT 1').get(); res.send('ok'); });
   app.use(express.static(raiz('public'), { maxAge: '1h' }));
-  app.use('/fontes', express.static(raiz('node_modules/@fontsource-variable/overpass/files'), { maxAge: '30d' }));
+  app.use('/fontes', express.static(raiz('node_modules/@fontsource-variable'), { maxAge: '30d' }));
   app.use(express.urlencoded({ extended: false, limit: '50kb' }));
   app.use(rotasSite(db));
   app.use(rotasPainel(db, { cookieSeguro }));
