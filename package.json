@@ -1,0 +1,30 @@
+{
+  "name": "luam-transporte",
+  "version": "1.0.0",
+  "description": "Site público e sistema de gestão da LUAM Transportes",
+  "main": "servidor.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "node --env-file-if-exists=.env servidor.js",
+    "demo": "node scripts/demo.js",
+    "backup": "node --env-file-if-exists=.env scripts/backup.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/madupedrosa2006/LUAM-TRANSPORTE.git"
+  },
+  "bugs": {
+    "url": "https://github.com/madupedrosa2006/LUAM-TRANSPORTE/issues"
+  },
+  "homepage": "https://github.com/madupedrosa2006/LUAM-TRANSPORTE#readme",
+  "dependencies": {
+    "@fontsource-variable/overpass": "^6.0.1",
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.9"
+  }
+}
